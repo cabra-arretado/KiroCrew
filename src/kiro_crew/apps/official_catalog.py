@@ -561,6 +561,7 @@ _DISCLOSED_PERMISSIONS = (
     "members",
     "unattended",
     "slack",
+    "pods",
 )
 
 
@@ -572,9 +573,11 @@ def _disclosed_permissions_manifest(entry: dict[str, Any]) -> dict[str, Any] | N
     of capabilities, each kept to the known ones; ``browser`` (``apps/browser_sdk.py``)
     is a list of verbs too, ``kiroOperations`` a list of the valid operation names
     (``apps/kiro_operations.py``), ``githubCli`` a list of the catalog's ``gh``
-    commands (``apps/github_cli_commands.py``) and ``workflows`` a list of the valid
-    workflow ids (``apps/app_workflows.py``). ``chatLaunch`` is kept only as it
-    parses (``apps/chat_launch.py``), normalized. ``api`` is kept to its non-empty
+    commands (``apps/github_cli_commands.py``), ``crewApi`` a list of Crew API scopes
+    (``apps/crew_api_grant.py``) and ``workflows`` a list of the valid workflow ids
+    (``apps/app_workflows.py``). ``chatLaunch`` is kept only as it
+    parses (``apps/chat_launch.py``), normalized. ``skills`` is kept only as ``"own"``,
+    its one granting value (``apps/app_owned_skills.py``). ``api`` is kept to its non-empty
     string entries, the ones the scope check can match. A top-level ``agentTools``
     block is kept to each tool's name and description (:func:`_disclosed_agent_tools`).
     """
@@ -608,6 +611,11 @@ def _disclosed_permissions_manifest(entry: dict[str, Any]) -> dict[str, Any] | N
 
     if gh_commands := github_cli_commands(permissions.get(GITHUB_CLI_KEY)):
         disclosed[GITHUB_CLI_KEY] = gh_commands
+    from kiro_crew.apps.crew_api_grant import GRANT_FAMILY as CREW_API_KEY
+    from kiro_crew.apps.crew_api_grant import declared_scopes as crew_api_scopes
+
+    if crew_scopes := crew_api_scopes(permissions.get(CREW_API_KEY)):
+        disclosed[CREW_API_KEY] = crew_scopes
     from kiro_crew.apps.aws_cli_operations import GRANT_KEY as AWS_CLI_KEY
     from kiro_crew.apps.aws_cli_operations import declared_aws_operations
 
@@ -629,6 +637,8 @@ def _disclosed_permissions_manifest(entry: dict[str, Any]) -> dict[str, Any] | N
     if recipes := browser_recipe_grant_entries(permissions)[BROWSER_RECIPES_KEY]:
         # Disclosed as the raw recipes, each one exactly as it will be approved.
         disclosed[BROWSER_RECIPES_KEY] = [json.loads(e) for e in recipes]
+    if permissions.get("skills") == "own":
+        disclosed["skills"] = "own"
     api = permissions.get("api")
     if isinstance(api, list) and (paths := [p for p in api if isinstance(p, str) and p.strip()]):
         disclosed["api"] = paths

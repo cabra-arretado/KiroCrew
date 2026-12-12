@@ -23,7 +23,7 @@ import AppDetailTags from './AppDetailTags'
 import {
   AppDetailAgentTools, BrowserRecipesBox, BrowserVerbsBox, ChatLaunchBox, ChatSlotsBox,
   DesktopCapabilitiesBox, HiddenSessionsBox, KiroOperationsBox, UserSessionReachBox,
-  WebhookSourceBox, WorkerAutoApproveBox, knownBrowserVerbs, knownDesktopCapabilities, reachVerbs,
+  SkillsOwnBox, WebhookSourceBox, WorkerAutoApproveBox, knownBrowserVerbs, knownDesktopCapabilities, reachVerbs,
 } from './AppDetailGrantBoxes'
 
 type AppDetailContentApp = RegistryApp
@@ -316,6 +316,7 @@ export default function AppDetailContent({
               <KiroOperationsBox grant={app.kiroOperationsGrant} />
               <BrowserRecipesBox grant={app.browserRecipesGrant} appName={app.name} enabled={app.enabled} onChanged={onGrantsChanged} />
               {app.manifest.permissions.webhookSource === true && <WebhookSourceBox source={app.name} />}
+              {app.manifest.permissions.skills === 'own' && <SkillsOwnBox />}
               <div className="flex flex-wrap gap-3 text-[12px] text-muted mt-1">
                 {app.manifest.permissions.storage && <span className="flex items-center gap-1">{i18nT('pages.appDetailPage.storage_yes')}</span>}
                 {app.manifest.permissions.cron && <span className="flex items-center gap-1">{i18nT('pages.appDetailPage.cron_yes')}</span>}
@@ -326,7 +327,7 @@ export default function AppDetailContent({
           </Card>
         )}
 
-        {app.installed && <><AppDetailBotGrants appName={app.name} declared={app.manifest?.permissions?.bots} /><AppDetailBrowserSites appName={app.name} onChanged={onGrantsChanged} /><AppDetailOwnerCeilings appName={app.name} declared={app.manifest?.ownerCeilings} /><AppDetailAgentTools appName={app.name} enabled={!!app.enabled} grant={app.agentToolsGrant} onChanged={onGrantsChanged} /></>}
+        {app.installed && <><AppDetailBotGrants appName={app.name} declared={app.manifest?.permissions?.bots} crewApi={app.manifest?.permissions?.crewApi} /><AppDetailBrowserSites appName={app.name} onChanged={onGrantsChanged} /><AppDetailOwnerCeilings appName={app.name} declared={app.manifest?.ownerCeilings} /><AppDetailAgentTools appName={app.name} enabled={!!app.enabled} grant={app.agentToolsGrant} onChanged={onGrantsChanged} /></>}
 
         {mcpServers}
 

@@ -34,8 +34,8 @@ NEEDS_CONSENT_CODE = "app_update_needs_consent"
 NOT_NEWER_CODE = "app_update_not_newer"
 
 #: Each added entry is a widening. ``reachableByUserSessions``, ``desktopCapabilities``,
-#: ``browserSites``, ``browser``, ``bots``, ``kiroOperations``, ``githubCli``, ``awsCli`` and
-#: ``workflows`` are grants the manual Update holds back until the owner approves them on
+#: ``browserSites``, ``browser``, ``bots``, ``kiroOperations``, ``githubCli``, ``crewApi``,
+#: ``awsCli`` and ``workflows`` are grants the manual Update holds back until the owner approves them on
 #: the app's page, as it does a new API path.
 _LIST_FIELDS = (
     "api",
@@ -49,6 +49,7 @@ _LIST_FIELDS = (
     "bots",
     "kiroOperations",
     "githubCli",
+    "crewApi",
     "awsCli",
     "workflows",
     "hostData",
@@ -83,6 +84,7 @@ _BOOL_FIELDS = (
     "members",
     "unattended",
     "slack",
+    "pods",
 )
 #: ``Permissions`` fields that grant nothing: ``bad_browser_sites``,
 #: ``bad_kiro_operations``, ``bad_browser_recipes`` and ``bad_aws_cli`` only record that
@@ -95,6 +97,7 @@ _NOT_PERMISSIONS = (
     "bad_aws_cli",
     "bad_host_data",
     "bad_harness_requirements",
+    "bad_skills",
 )
 #: ``permissions.memory`` from narrowest to widest.
 _MEMORY_RANK = {"": 0, "app-scoped": 1, "shared": 2}
@@ -167,6 +170,9 @@ def widened_permissions(old: Any, new: Any) -> list[str]:
         old_rank = _MEMORY_RANK.get(old_memory) if isinstance(old_memory, str) else None
         if new_rank is None or old_rank is None or new_rank > old_rank:
             widened.append("memory")
+    # ``skills`` has one granting value, ``"own"``; anything else grants nothing.
+    if _get(new, "skills") == "own" and (old is None or _get(old, "skills") != "own"):
+        widened.append("skills")
     return widened
 
 

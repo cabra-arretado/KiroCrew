@@ -62,6 +62,10 @@ ROUTES: Final[dict[tuple[str, str], RouteAccess]] = {
     # pod_host_sign_in preview is on (handlers/pod_host_sign_in.py).
     ("POST", "/api/pods/host-sign-in/token"): RouteAccess("pods.host_sign_in.token", PREVIEW),
     ("POST", "/api/pods/host-sign-in/refused"): RouteAccess("pods.host_sign_in.refused", PREVIEW),
+    # Owner dashboard only, while the conductor_worker_guidance preview is on
+    # (handlers/worker_guidance_chip.py). The write sets one conductor's guidance choice.
+    ("GET", "/api/crew-board/guidance"): RouteAccess("crew_board.guidance.read", PREVIEW),
+    ("PUT", "/api/crew-board/guidance"): RouteAccess("crew_board.guidance.write", PREVIEW),
     # Strict internal path: the ``app_store_search`` tool's read leg, called with the
     # internal secret; a loopback cookie also reaches it (apps/routes_registry.py).
     ("GET", "/api/app-store/search"): RouteAccess("app_store.search", UNSTABLE),
@@ -79,6 +83,9 @@ ROUTES: Final[dict[tuple[str, str], RouteAccess]] = {
     # the internal secret for an attested session (handlers/pinned_memory.py). It
     # reads and changes only that session's pinned memory.
     ("POST", "/api/pinned-memory"): RouteAccess("memory.pinned_memory.change", UNSTABLE),
+    # Owner dashboard only (require_owner_dashboard_request in
+    # handlers/office_deck.py): a deck's bytes, served after its text is screened.
+    ("GET", "/api/file-office-deck"): RouteAccess("files.office_deck.read", UNSTABLE),
     # Owner or the session itself.
     ("PUT", "/api/lessons/trigger"): RouteAccess("lessons.trigger", UNSTABLE),
     # App token, owner dashboard or internal caller may read (apps/browser_sites_routes.py).
@@ -95,6 +102,15 @@ ROUTES: Final[dict[tuple[str, str], RouteAccess]] = {
     # (apps/own_artifacts_routes.py).
     ("DELETE", "/api/apps/{name}/artifacts/{slug}"): RouteAccess(
         "apps.artifacts.delete_own", UNSTABLE
+    ),
+    # The app's own token only, with permissions.skills "own" and the owner's enable
+    # (apps/app_owned_skills_routes.py); a create or a changed body waits for the owner.
+    ("GET", "/api/apps/{name}/skills"): RouteAccess("apps.skills.list_own", UNSTABLE),
+    ("POST", "/api/apps/{name}/skills"): RouteAccess("apps.skills.create_own", UNSTABLE),
+    ("PUT", "/api/apps/{name}/skills/{slug}"): RouteAccess("apps.skills.update_own", UNSTABLE),
+    ("DELETE", "/api/apps/{name}/skills/{slug}"): RouteAccess("apps.skills.delete_own", UNSTABLE),
+    ("POST", "/api/apps/{name}/skills/{slug}/enabled"): RouteAccess(
+        "apps.skills.set_enabled_own", UNSTABLE
     ),
     # Owner dashboard only (apps/browser_recipes_routes.py); only narrows the approvals.
     ("POST", "/api/browser/recipe-watch-off"): RouteAccess(
@@ -280,6 +296,9 @@ ROUTES: Final[dict[tuple[str, str], RouteAccess]] = {
     ("GET", "/api/chat/yolo-ack"): RouteAccess("chat.yolo_ack.read", UNSTABLE),
     # Machine owner only; writes the owner's yolo_ack.json record.
     ("PUT", "/api/chat/yolo-ack"): RouteAccess("chat.yolo_ack.set", UNSTABLE),
+    # The owner or a Shared Crew teammate (dashboard/handlers/yolo_off.py); an app token
+    # and every internal-auth caller get 403. Ends YOLO for every session.
+    ("POST", "/api/chat/yolo-off"): RouteAccess("chat.yolo.turn_off", UNSTABLE),
     # Owner dashboard only (dashboard/handlers/title_prompt.py); built-in prompt text,
     # reads no conversation and writes nothing.
     ("GET", "/api/chat/title-prompt"): RouteAccess("chat.title_prompt.read", UNSTABLE),
@@ -434,7 +453,8 @@ ROUTES: Final[dict[tuple[str, str], RouteAccess]] = {
         "gateway.live_target.cutover", UNSTABLE
     ),
     # Only an app token whose app holds the route's exact permissions.api entry
-    # (handlers/gateway_cutover.py). Reads the pointer state; writes nothing.
+    # (handlers/gateway_cutover.py). Reads the pointer state and the gateway's service
+    # facts; writes nothing.
     ("GET", "/api/gateway/live-target"): RouteAccess("gateway.live_target.read", UNSTABLE),
     # The same gate: take, renew and release a removal lease, which holds a cutover off
     # while it lives.

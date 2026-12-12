@@ -1,4 +1,4 @@
-import { EyeOff, Globe, KeyRound, Monitor, MessagesSquare, MousePointerClick, ShieldAlert, Webhook } from 'lucide-react'
+import { EyeOff, Globe, KeyRound, Monitor, MessagesSquare, MousePointerClick, ShieldAlert, Webhook, Wrench } from 'lucide-react'
 import { useState } from 'react'
 import { i18nT } from '../i18n/t'
 import { api } from '../api/client'
@@ -13,6 +13,8 @@ import { chatLaunchLine, chatLaunchScopeLine, knownChatLaunch } from '../compone
 import { recipeLine } from '../components/appstore/browserRecipes'
 import { BrowserRecipeList, type BrowserRecipeItem } from '../components/appstore/BrowserRecipeList'
 import type { AgentToolGrant } from '../components/appstore/agentTools'
+// The App page's Crew API rows use the trust prompt's plain scope lines.
+export { CrewApiScopeList, crewApiScopeLine } from '../components/appstore/crewApiScopes'
 
 export { browserVerbLine, knownBrowserVerbs, knownDesktopCapabilities }
 export { default as AppDetailAgentTools } from './AppDetailAgentTools'
@@ -83,6 +85,21 @@ export function WebhookSourceBox({ source }: { source: string }) {
       </div>
       <div className="mt-1.5 text-[11px] text-muted">
         {i18nT('pages.appDetailPage.webhook_source_id')}: <code data-testid="webhook-source-id">{source}</code>
+      </div>
+    </div>
+  )
+}
+
+/** `permissions.skills: "own"`: the app writes skills of its own, each held for the owner's approval. */
+export function SkillsOwnBox() {
+  return (
+    <div className="rounded-md border border-border px-2.5 py-2" data-testid="skills-own">
+      <div className="flex items-start gap-2 text-text">
+        <Wrench size={13} className="mt-[2px] shrink-0 text-muted" />
+        <span>{i18nT('pages.appDetailPage.skills_own_desc')}</span>
+      </div>
+      <div className="mt-1.5 text-[11px] text-muted">
+        {i18nT('pages.appDetailPage.session_approval_manifest_key')}: <code>skills</code>
       </div>
     </div>
   )
@@ -172,6 +189,11 @@ export function UnattendedStaged() {
 /** The reconsent line for a held-back `permissions.slack`. */
 export function SlackStaged() {
   return <div className="text-[13px]" data-testid="slack-staged">{i18nT('pages.appDetailPage.grants_reconsent_slack')}</div>
+}
+
+/** The reconsent line for a held-back `permissions.pods`. */
+export function PodsStaged() {
+  return <div className="text-[13px]" data-testid="pods-staged">{i18nT('pages.appDetailPage.grants_reconsent_pods')}</div>
 }
 
 /**

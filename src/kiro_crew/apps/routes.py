@@ -166,11 +166,7 @@ from kiro_crew.apps.registry import (
     resolve_installed_trust_repository,
 )
 from kiro_crew.apps.registry_pipeline.checkout import _HOOKS_NEUTRALIZER_ARGV
-from kiro_crew.apps.registry_pipeline.git_targets import _lfs_endpoint_pin_argv
-from kiro_crew.apps.registry_pipeline.subprocess_env import (
-    _git_network_step_env,
-    _proxy_env_has_credentials,
-)
+from kiro_crew.apps.registry_pipeline.subprocess_env import _proxy_env_has_credentials
 from kiro_crew.apps.routes_art import handle_app_art_file, handle_blob_proxy
 from kiro_crew.apps.routes_bot_grants import handle_bot_grants
 from kiro_crew.apps.routes_enable import handle_disable_app, handle_enable_app, handle_open_app
@@ -310,6 +306,10 @@ def register_app_routes(app: web.Application) -> None:
     from kiro_crew.apps.own_artifacts_routes import register_own_artifact_routes
 
     register_own_artifact_routes(app)
+    # The skills an app writes for the person (``permissions.skills: "own"``).
+    from kiro_crew.apps.app_owned_skills_routes import register_app_owned_skill_routes
+
+    register_app_owned_skill_routes(app)
     # The owner's edits of the pages the app's own agent may browse.
     from kiro_crew.apps.browser_sites_routes import register_browser_sites_routes
 
@@ -413,7 +413,13 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         write_added_ids,
     )
     from kiro_crew.apps.point_grants import point_grant_families  # noqa: F401
-    from kiro_crew.apps.registry_pipeline.checkout import _mkdtemp_settled  # noqa: F401
+    from kiro_crew.apps.registry_pipeline.checkout import (  # noqa: F401
+        _local_checkout,
+        _mkdtemp_settled,
+        _transfer_env,
+        _trusted_git,
+    )
+    from kiro_crew.apps.registry_pipeline.subprocess_env import transfer_home  # noqa: F401
     from kiro_crew.apps.routes_art import (  # noqa: F401
         _BLOB_FETCH_SEMAPHORE,
         _BLOB_FETCH_TIMEOUT,
@@ -441,6 +447,7 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _next_app_state_seq,
         _notify_builtin_service,
         _revoke_agent_tools,
+        _stop_crew_api_turns,
         _sync_builtin_config,
     )
     from kiro_crew.apps.routes_install import (  # noqa: F401

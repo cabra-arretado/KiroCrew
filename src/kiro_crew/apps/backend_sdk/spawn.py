@@ -17,9 +17,10 @@ the tier hides.
 :func:`run_sandboxed` and :func:`run_sandboxed_async` prepare, run and clean up in
 one call, with the gateway's resource limits applied after ``exec``; prefer them.
 A caller that needs the child's stdio as a stream prepares with
-:func:`sandboxed_argv` instead, runs the returned argv with the returned
-environment, and removes the returned cleanup path, when it is not ``None``, once
-the child has exited.
+:func:`sandboxed_argv_async` instead and starts the plan with ``spawn_limited``
+(seam level 75), which applies the same limits, or runs the returned argv with the
+returned environment itself, without them; either way it removes the returned cleanup
+path, when it is not ``None``, once the child has exited.
 
 :func:`minimal_env` is the base environment the gateway gives its own install and
 build children: this process's location hints and nothing else.
@@ -32,16 +33,17 @@ import contextlib
 import os
 import stat
 import subprocess
-from collections.abc import Iterable, Iterator
+from collections.abc import Awaitable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict
 
 from kiro_crew import platform_compat, sandbox
-from kiro_crew.apps.backend_sdk import _platform
+from kiro_crew.apps.backend_sdk import _platform, limited_spawn
 from kiro_crew.apps.registry_pipeline import subprocess_env
 
 if TYPE_CHECKING:
+    from kiro_crew.apps.backend_sdk.limited_spawn import SandboxedPlan
     from kiro_crew.apps.context import AppContext
 
 #: Raised when the gateway could not, or will not, sandbox the child. No child was
@@ -134,6 +136,9 @@ def stricter_sandbox_mode(mode: str, floor: str) -> str:
 #: child is stopped within one step of passing its cap.
 _PIPE_CHUNK_BYTES = 64 * 1024
 
+#: Seconds between two looks at a ``reap_group=True`` child's exit status.
+_EXIT_POLL_SECS = 0.05
+
 
 class OutputLimitExceeded(subprocess.SubprocessError):
     """A :func:`run_sandboxed_async` child wrote more than its ``max_output_bytes``.
@@ -205,6 +210,33 @@ def _checked_mode(mode: str) -> str:
     )
 
 
+def _enclosing_holds(enclosing: str, tier: str) -> bool:
+    """Whether a child started in a Kiro Crew sandbox at *enclosing* runs at *tier* or stricter.
+
+    Such a child cannot leave that sandbox and is not wrapped again, so it runs at
+    *enclosing* (``sandbox.enclosing_sandbox_tier``'s answer). Any Kiro Crew sandbox holds
+    ``standard``; a stricter *tier* is held only by a tier the strictness order puts at or
+    above it, so ``"unknown"`` holds no tier above ``standard``. The install tier and
+    ``run_git_isolated`` refuse a spawn on ``False``.
+    """
+    if tier == "standard":
+        return True
+    return enclosing != "unknown" and stricter_sandbox_mode(enclosing, tier) == enclosing
+
+
+def _looser_enclosing_refusal(
+    enclosing: str, wanted: str, detail: str
+) -> sandbox.SandboxUnavailableError:
+    """The refusal of a child that would run in the enclosing sandbox at *enclosing*, not *wanted*."""
+    held = "a tier that is not known" if enclosing == "unknown" else f"the {enclosing} tier"
+    return SandboxUnavailableError(
+        f"this process runs inside a sandbox at {held}, and a child started here runs in "
+        f"it rather than at {wanted}, so no child was started",
+        kind="no_backend",
+        detail=detail,
+    )
+
+
 def _install_tier() -> str:
     """The tier a spawn that asked for :data:`INSTALL_SANDBOX_MODE` runs at.
 
@@ -227,16 +259,12 @@ def _install_tier() -> str:
     configured = sandbox.configured_sandbox_mode()
     tier = stricter_sandbox_mode(str(sandbox.effective_sandbox_mode(configured)), "standard")
     enclosing = sandbox.enclosing_sandbox_tier()
-    if enclosing is None or tier == "standard":
+    if enclosing is None or _enclosing_holds(enclosing, tier):
         return tier
-    if enclosing != "unknown" and stricter_sandbox_mode(enclosing, tier) == enclosing:
-        return tier
-    held = "a tier that is not known" if enclosing == "unknown" else f"the {enclosing} tier"
-    raise SandboxUnavailableError(
-        f"this process runs inside a sandbox at {held}, and a child started here runs in "
-        f"it rather than at the install's {tier} tier, so no child was started",
-        kind="no_backend",
-        detail=f"enclosing sandbox tier {enclosing}, install tier {tier}",
+    raise _looser_enclosing_refusal(
+        enclosing,
+        f"the install's {tier} tier",
+        f"enclosing sandbox tier {enclosing}, install tier {tier}",
     )
 
 
@@ -270,6 +298,16 @@ def _checked_output_cap(cap: int | None) -> int | None:
     if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
         raise ValueError(f"max_output_bytes must be a positive int or None, not {cap!r}")
     return cap
+
+
+def _checked_reap_group(reap_group: object) -> bool:
+    # Only a real bool turns the kill on. The child gets a process group of its own on
+    # POSIX alone, so Windows refuses the keyword rather than doing nothing.
+    if type(reap_group) is not bool:
+        raise TypeError(f"reap_group must be a bool, not {type(reap_group).__name__}")
+    if reap_group and not platform_compat.IS_POSIX:
+        raise ValueError("reap_group=True needs POSIX process groups; it is refused on Windows")
+    return reap_group
 
 
 def _ceiling_targets() -> tuple[str, ...]:
@@ -565,9 +603,9 @@ def _caller_of(
     neither, no app is named and no working directory in the data home is exempt.
     """
     if isinstance(data_home, bool):
-        from kiro_crew.apps.backend_sdk.audit import APP_NAME_ENV
+        from kiro_crew.apps.backend_sdk.audit import spawned_app_name
 
-        name = app_name if app_name is not None else os.environ.get(APP_NAME_ENV, "").strip()
+        name = app_name if app_name is not None else spawned_app_name()
         return (name, None) if name else None
     if app_name is not None and data_home.name != app_name:
         raise ValueError("hide_data_home was given another app's context")
@@ -720,7 +758,7 @@ async def sandboxed_argv_async(
     extra_hidden_dirs: Iterable[str | os.PathLike[str]] = (),
     hide_data_home_secrets: bool = False,
     hide_data_home: bool | AppContext = False,
-) -> SpawnPlan:
+) -> SandboxedPlan:
     """:func:`sandboxed_argv` prepared off the event loop.
 
     ``kiro_crew.sandbox.sandboxed_spawn_argv_async``: the preparation does
@@ -728,15 +766,20 @@ async def sandboxed_argv_async(
     cancellation, which would otherwise leave its cleanup path behind.
     *extra_hidden_dirs*, *hide_data_home_secrets* and *hide_data_home* are checked and
     resolved as :func:`sandboxed_argv` does it, off the loop.
+
+    The ``(argv, env, cleanup)`` tuple comes back as a ``SandboxedPlan`` (seam level 75),
+    the one value :func:`~kiro_crew.apps.backend_sdk.limited_spawn.spawn_limited`
+    starts, once and unchanged, under a resource-limit profile.
     """
     checked = _checked_mode(mode)
     await _platform.ensure_context_off_loop()
     tier = await _resolved_mode_off_loop(checked)
     masks = await _masks_off_loop(extra_hidden_dirs, tier, hide_data_home_secrets, hide_data_home)
     with _prepare_refusals(masks):
-        return await sandbox.sandboxed_spawn_argv_async(
+        wrapped, scrubbed, cleanup = await sandbox.sandboxed_spawn_argv_async(
             argv, tier, env=env, strip_python_env=strip_python_env, **masks.options()
         )
+    return limited_spawn.issue_sandboxed_plan(wrapped, scrubbed, cleanup)
 
 
 def _remove_cleanup(cleanup: str | None) -> None:
@@ -788,6 +831,67 @@ async def _stop_capped(proc: "asyncio.subprocess.Process", group: int | None) ->
             )
 
     await platform_compat._run_cleanup_shielded(_cleanup())
+
+
+def _kill_exited_group(proc: "asyncio.subprocess.Process", group: int | None) -> None:
+    """Kill the process group *proc* leads, once *proc* has exited (``reap_group=True``).
+
+    The same kill :func:`_kill_tree` sends. *group* was read while the child was alive, and
+    a group's id is not handed to another process while any member of the group lives.
+    When it could not be read then, the child's own pid is that id (it started a session
+    of its own), signalled only while a member still holds it. A group with no member
+    left is not signalled.
+    """
+    if group is None:
+        if not platform_compat.pgroup_exists(proc.pid):
+            return
+        group = proc.pid
+    with contextlib.suppress(Exception):
+        platform_compat.kill_process_group(group, platform_compat.SIGKILL)
+
+
+async def _exited(proc: "asyncio.subprocess.Process") -> None:
+    """Return once *proc* has exited, whether or not its pipes are still open.
+
+    ``proc.wait()`` cannot serve: asyncio wakes its waiters only after every pipe has
+    closed, and a member left holding stdout keeps one open. ``proc.returncode`` is set
+    the moment the loop reaps the child, so it is polled instead, as the ACP runtime's
+    exit watcher does.
+    """
+    while proc.returncode is None:
+        await asyncio.sleep(_EXIT_POLL_SECS)
+
+
+async def _read_then_reap_group(
+    proc: "asyncio.subprocess.Process",
+    read: Awaitable[tuple[bytes, bytes]],
+    group: int | None,
+) -> tuple[bytes, bytes]:
+    """*read*, with the child's process group killed as soon as the child exits.
+
+    The read drains both pipes from the start, so a child that writes more than a pipe
+    holds before it exits is never held back. The group is killed at the child's exit,
+    not at the end of its pipes: a member left holding a pipe ends with the group,
+    instead of keeping the read open until the timeout. A read that fails first (past the
+    output cap) raises before any kill, and the caller's stop handles it as before.
+    """
+    reader = asyncio.ensure_future(read)
+    exited = asyncio.ensure_future(_exited(proc))
+    try:
+        await asyncio.wait((reader, exited), return_when=asyncio.FIRST_COMPLETED)
+        if not reader.done():
+            # The child exited with its pipes still open: end the group, which closes
+            # them unless a member left it with setsid().
+            _kill_exited_group(proc, group)
+            return await reader
+        output = reader.result()
+        # The read ended, so the child has exited: end what it left running.
+        _kill_exited_group(proc, group)
+        return output
+    finally:
+        for task in (reader, exited):
+            if not task.done():
+                task.cancel()
 
 
 def run_sandboxed(
@@ -908,6 +1012,7 @@ async def run_sandboxed_async(
     extra_hidden_dirs: Iterable[str | os.PathLike[str]] = (),
     hide_data_home_secrets: bool = False,
     hide_data_home: bool | AppContext = False,
+    reap_group: bool = False,
 ) -> "subprocess.CompletedProcess[bytes]":
     """:func:`run_sandboxed` for an event loop, with output captured.
 
@@ -934,8 +1039,19 @@ async def run_sandboxed_async(
     are checked and resolved as :func:`sandboxed_argv` does it, off the loop and before
     anything is prepared, and *hide_data_home* (seam level 71) as :func:`run_sandboxed`
     does it, *cwd* included.
+
+    ``reap_group=True`` (seam level 82) kills that group when the child exits normally
+    too, before this returns, so nothing the child left running in its group outlives
+    the call. Both pipes are read while the child runs; once it exits the group is
+    killed, and what is still in the pipes is read to their end under what is left of
+    *timeout*, so a member left holding a pipe ends with the group instead of turning
+    the run into a timeout. A descendant that ``setsid()``-ed is outside the group, as
+    above. ``False``, the default, changes nothing. Anything but a bool raises
+    ``TypeError``, and ``True`` raises ``ValueError`` on Windows, where the child has no
+    process group of its own; both before anything is prepared.
     """
     cap = _checked_output_cap(max_output_bytes)
+    reap = _checked_reap_group(reap_group)
     checked = _checked_mode(mode)
     await _platform.ensure_context_off_loop()
     tier = await _resolved_mode_off_loop(checked)
@@ -968,6 +1084,8 @@ async def run_sandboxed_async(
         else:
             read = _communicate_capped(proc, input, cap)
             stop = _stop_capped
+        if reap:
+            read = _read_then_reap_group(proc, read, group)
         try:
             stdout, stderr = await asyncio.wait_for(read, timeout)
         except asyncio.TimeoutError:

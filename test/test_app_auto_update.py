@@ -162,6 +162,7 @@ class TestWidenedPermissions:
             "members",
             "unattended",
             "slack",
+            "pods",
         ],
     )
     def test_a_trust_prompt_switch_turned_on_is_a_widening(self, grant):
@@ -1401,7 +1402,7 @@ class TestEveryPermissionIsCompared:
             set(update_consent._LIST_FIELDS)
             | set(update_consent._BOOL_FIELDS)
             | set(update_consent._NOT_PERMISSIONS)
-            | {"memory", "chatLaunch", "browserRecipes"}
+            | {"memory", "chatLaunch", "browserRecipes", "skills"}
         )
         assert compared == {f.name for f in dataclasses.fields(Permissions)}
 
